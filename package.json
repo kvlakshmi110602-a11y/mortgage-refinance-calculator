@@ -1,0 +1,11 @@
+{
+  "name": "mortgage-refinance-calculator",
+  "version": "1.0.0",
+  "description": "Mortgage Refinance Break-Even Calculator — React/TypeScript UI + Node.js REST API comparing simple vs true (balance-adjusted) break-even, horizon net benefit and NPV, full-term interest and the term-reset trap, keep-payment scenario, and rate sensitivity. Sample data only, not a loan offer or financial advice.",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test tests/refinance.test.js"
+  },
+  "dependencies": { "react": "^18.3.1", "react-dom": "^18.3.1" },
+  "devDependencies": { "@types/react": "^18.3.3", "typescript": "^5.5.0" }
+}
