@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mortgage Refinance Break-Even Calculator</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 880px; padding: 0 1rem; line-height: 1.55; color: #1a1515; }
+  h1 { margin-bottom: .25rem; }
+  .sub { color: #5b4f4f; margin-top: 0; }
+  form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .9rem 1.2rem; margin: 1.4rem 0; }
+  label { display: grid; gap: .3rem; font-weight: 600; font-size: .92rem; }
+  input { padding: .55rem .7rem; border: 1px solid #b9a9a3; border-radius: 8px; font: inherit; }
+  :focus-visible { outline: 3px solid #b3121a; outline-offset: 2px; }
+  .card { border: 1px solid #e3d9d4; border-radius: 14px; padding: 1.1rem 1.3rem; margin: 1rem 0; background: #fff; }
+  .status { font-size: 1.35rem; font-weight: 800; }
+  .not-worth-it { color: #b3121a; } .marginal { color: #9a6200; } .worth-it { color: #146c2e; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; }
+  th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid #e3d9d4; }
+  td:last-child, th:last-child { text-align: right; }
+  .warn { background: #fbe4e1; border-radius: 8px; padding: .6rem .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mortgage Refinance Break-Even Calculator</h1>
+  <p class="sub">Simple vs true (balance-adjusted) break-even, horizon benefit, NPV, and the term-reset trap. Sample data only — an illustrative estimate, not a loan offer or financial advice.</p>
+
+  <form id="plan" aria-label="Refinance inputs"></form>
+  <p id="error" role="alert" hidden></p>
+  <section id="results" aria-live="polite" aria-label="Refinance results"></section>
+</main>
+<script>
+const FIELDS = [
+  ["balanceCents", "Balance still owed ($)", 100],
+  ["currentRatePct", "Current rate (%/yr)", 1],
+  ["remainingTermMonths", "Months left on current loan", 1],
+  ["newRatePct", "New rate (%/yr)", 1],
+  ["newTermMonths", "New loan term (months)", 1],
+  ["closingCostsCents", "Closing costs ($)", 100],
+  ["pointsPct", "Points (% of balance)", 1],
+  ["yearsStaying", "Years you plan to stay", 1],
+  ["discountRatePct", "Discount rate for NPV (%/yr)", 1],
+];
+const money = (c) => (c / 100).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const money2 = (c) => (c / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+const VERDICT = { "worth-it": "Worth it", marginal: "Marginal", "not-worth-it": "Not worth it" };
+let plan = null;
+
+async function analyze() {
+  const err = document.getElementById("error");
+  try {
+    const r = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(plan) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(Object.values(d.fields || {}).join("; ") || d.error);
+    err.hidden = true;
+    render(d);
+  } catch (e) {
+    err.textContent = e.message;
+    err.hidden = false;
+  }
+}
+
+function render({ analysis: a, sensitivity }) {
+  document.getElementById("results").innerHTML = `
+    <div class="card">
+      <p class="status ${a.verdict}">${VERDICT[a.verdict]} — save ${money2(a.monthlySavingsCents)}/month</p>
+      <ul>
+        <li>Payment: <strong>${money2(a.currentPaymentCents)}</strong> → <strong>${money2(a.newPaymentCents)}</strong> (principal &amp; interest)</li>
+        <li>Upfront cost: <strong>${money(a.upfrontCents)}</strong> (closing costs + ${money(a.pointsCents)} in points)</li>
+        <li>Simple break-even: <strong>${a.simpleBreakEvenMonths === null ? "never (no monthly saving)" : a.simpleBreakEvenMonths + " months"}</strong></li>
+        <li>True break-even (counts balance still owed): <strong>${a.trueBreakEvenMonths === null ? "never within the loan terms" : a.trueBreakEvenMonths + " months"}</strong></li>
+        <li>If you stay ${plan.yearsStaying} years: net benefit <strong>${money(a.horizon.netBenefitCents)}</strong>, NPV <strong>${money(a.horizon.npvCents)}</strong></li>
+        <li>Full-term interest: ${money(a.fullTerm.currentInterestCents)} (current) vs ${money(a.fullTerm.newInterestCents)} (new)</li>
+        ${a.keepPayment ? `<li>Keep paying the old amount on the new loan: debt-free in <strong>${a.keepPayment.payoffMonths} months</strong> (${a.keepPayment.monthsSoonerThanCurrent} sooner), saving <strong>${money(a.keepPayment.interestSavedVsNewScheduleCents)}</strong> more interest</li>` : ""}
+      </ul>
+      ${a.warnings.map((w) => `<p class="warn">${w}</p>`).join("")}
+    </div>
+    <div class="card">
+      <h2>Balance by year</h2>
+      <table><caption>Balance still owed at each year mark, current vs refinanced loan</caption>
+      <thead><tr><th scope="col">Year</th><th scope="col">Current loan</th><th scope="col">New loan</th></tr></thead>
+      <tbody>${a.yearly.map((y) => `<tr><th scope="row">Year ${y.year}</th><td>${money(y.currentBalanceCents)}</td><td>${money(y.newBalanceCents)}</td></tr>`).join("")}</tbody></table>
+    </div>
+    <div class="card">
+      <h2>What if the new rate differs?</h2>
+      <table><caption>Monthly saving and break-even at other new-loan rates</caption>
+      <thead><tr><th scope="col">Scenario</th><th scope="col">Saving/month</th><th scope="col">Simple BE</th><th scope="col">True BE</th><th scope="col">Verdict</th></tr></thead>
+      <tbody>${sensitivity.map((s) => `<tr><th scope="row">${s.label}</th><td>${s.monthlySavingsCents === null ? "—" : money2(s.monthlySavingsCents)}</td><td>${s.simpleBreakEvenMonths ?? "never"}</td><td>${s.trueBreakEvenMonths ?? "never"}</td><td>${VERDICT[s.verdict] || s.verdict}</td></tr>`).join("")}</tbody></table>
+      <p>${a.disclaimer}</p>
+    </div>`;
+}
+
+fetch("/api/defaults").then((r) => r.json()).then(({ defaultPlan }) => {
+  plan = defaultPlan;
+  const form = document.getElementById("plan");
+  for (const [field, label, scale] of FIELDS) {
+    const wrap = document.createElement("label");
+    wrap.textContent = label;
+    const input = document.createElement("input");
+    input.type = "number";
+    input.step = scale === 100 ? "10" : "0.05";
+    input.value = plan[field] / scale;
+    input.addEventListener("input", () => {
+      plan[field] = scale === 100 ? Math.round(Number(input.value) * 100) : Number(input.value);
+      analyze();
+    });
+    wrap.appendChild(input);
+    form.appendChild(wrap);
+  }
+  analyze();
+});
+</script>
+</body>
+</html>
